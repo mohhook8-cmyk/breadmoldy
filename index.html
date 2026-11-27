@@ -30,7 +30,7 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 </style>
 </head>
 <body>
-<header><div><h1>🌡️ ESP32 Climate Monitor</h1><div class="sub">Prototype vs Control Package • ThingSpeak Channel 3579832</div></div>
+<header><div><h1>🌡️ ESP32 Climate Monitor</h1><div class="sub">Prototype vs Control Package • ThingSpeak Channel 3600179</div></div>
 <div><span class="badge" id="status">● CONNECTING…</span><div class="sub" id="lastUpdate" style="text-align:right;margin-top:6px">Last update: --</div></div></header>
 <div class="wrap">
 
@@ -41,7 +41,7 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 </div>
 <div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">Prototype Chart</h3><canvas id="chartProto" width="1000" height="200"></canvas><div class="muted">Temp = orange, Humidity = blue</div></div>
 
-<div class="section">📦 Control Package <span>— DHT22 on GPIO 27 • ThingSpeak Field 3 & 4</span></div>
+<div class="section">📦 Control Package <span>— DHT22 on GPIO 13 • ThingSpeak Field 3 & 4</span></div>
 <div class="grid">
 <div class="card"><div class="muted">CONTROL TEMPERATURE</div><div class="big"><span id="cTemp">--</span><span class="unit"> °C</span></div><div class="bar"><div class="fill orange" id="cTempBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="cTMin">--</b></div><div>Max<b id="cTMax">--</b></div><div>Today Avg<b id="cTAvg">--</b></div></div></div>
 <div class="card"><div class="muted">CONTROL HUMIDITY</div><div class="big"><span id="cHum">--</span><span class="unit"> %</span></div><div class="bar"><div class="fill" id="cHumBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="cHMin">--</b></div><div>Max<b id="cHMax">--</b></div><div>Today Avg<b id="cHAvg">--</b></div></div></div>
@@ -53,9 +53,9 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 <div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px">📅 Daily Averages Table — New row every 24 hours</h3><div style="overflow:auto"><table><thead><tr><th>Date</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="dailyBody"></tbody></table></div><p class="muted">At midnight the day's averages for BOTH sensors are locked into this table.</p><div class="row"><button class="ghost" id="exportDaily">⬇ Export Daily CSV</button><button class="ghost" id="exportToday">⬇ Export Today CSV</button></div></div>
 </div>
 <script>
-// ThingSpeak Channel 3579832
+// ThingSpeak Channel 3600179 - MATCHES YOUR ESP32 CODE
 // Field1 = Proto Temp, Field2 = Proto Hum, Field3 = Control Temp, Field4 = Control Hum
-const CHANNEL_ID = 3579832;
+const CHANNEL_ID = 3600179;
 const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=60`;
 // If channel is private, add: &api_key=YOUR_READ_API_KEY
 
@@ -94,4 +94,48 @@ function drawChart(id, temps, hums){
   const c=document.getElementById(id), ctx=c.getContext('2d'), W=c.width, H=c.height;
   ctx.clearRect(0,0,W,H);
   ctx.strokeStyle='#334155'; ctx.beginPath(); ctx.moveTo(40,10); ctx.lineTo(40,H-20); ctx.lineTo(W-10,H-20); ctx.stroke();
-  const plot=(arr,min,max,color)=>{ if(arr.length<2) return; ctx.strokeStyle=color; ctx.lineWidth=2; ctx
+  const plot=(arr,min,max,color)=>{ if(arr.length<2) return; ctx.strokeStyle=color; ctx.lineWidth=2; ctx.beginPath(); arr.forEach((v,i)=>{ const x=40+i/(arr.length-1)*(W-60); const y=H-20-(v-min)/(max-min)*(H-40); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke(); };
+  plot(temps,10,40,'#f97316'); plot(hums,0,100,'#38bdf8');
+}
+function endOfDay(){
+  if(readings.length===0) return;
+  const avg=a=>(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1);
+  const todayStr=new Date().toISOString().slice(0,10);
+  if(daily.some(d=>d.date===todayStr)) return;
+  const pTAvg=avg(readings.map(r=>r.pT)), pHAvg=avg(readings.map(r=>r.pH));
+  const cTAvg=avg(readings.map(r=>r.cT)), cHAvg=avg(readings.map(r=>r.cH));
+  daily.push({date:todayStr, pTAvg, pHAvg, cTAvg, cHAvg, dT:(parseFloat(pTAvg)-parseFloat(cTAvg)).toFixed(1), count:readings.length});
+  saveDaily();
+}
+async function fetchThingSpeak(){
+  try{
+    const res=await fetch(READ_URL); const data=await res.json();
+    const feeds=data.feeds||[]; if(!feeds.length) return;
+    const fresh=feeds.filter(f=>parseInt(f.entry_id)>lastSeenId);
+    if(fresh.length===0) return;
+    fresh.forEach(f=>{
+      const pT=parseFloat(f.field1), pH=parseFloat(f.field2), cT=parseFloat(f.field3), cH=parseFloat(f.field4);
+      if(!isNaN(pT)&&!isNaN(pH)&&!isNaN(cT)&&!isNaN(cH)) addReading(pT,pH,cT,cH,new Date(f.created_at));
+    });
+    lastSeenId=Math.max(...feeds.map(f=>parseInt(f.entry_id)));
+    const st=document.getElementById('status'); st.textContent='● ONLINE • ThingSpeak'; st.classList.remove('off');
+  }catch(e){
+    const st=document.getElementById('status'); st.textContent='● OFFLINE • Cannot reach ThingSpeak'; st.classList.add('off');
+  }
+}
+document.getElementById('exportDaily').onclick=()=>{
+  const csv='Date,Proto Avg Temp,Proto Avg Hum,Control Avg Temp,Control Avg Hum,Delta Temp,Count\n'+daily.map(r=>[r.date,r.pTAvg,r.pHAvg,r.cTAvg,r.cHAvg,r.dT,r.count].join(',')).join('\n');
+  download(csv,'daily-averages.csv');
+};
+document.getElementById('exportToday').onclick=()=>{
+  const csv='Time,Proto Temp,Proto Hum,Control Temp,Control Hum\n'+readings.map(r=>[r.time.toISOString(),r.pT.toFixed(1),r.pH.toFixed(1),r.cT.toFixed(1),r.cH.toFixed(1)].join(',')).join('\n');
+  download(csv,'today-readings.csv');
+};
+function download(txt,name){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'})); a.download=name; a.click(); }
+setInterval(()=>{ const n=new Date(); if(n.getHours()===0&&n.getMinutes()===0&&n.getSeconds()<3){ endOfDay(); readings=[]; } },1000);
+renderDaily();
+fetchThingSpeak();
+setInterval(fetchThingSpeak, 15000);
+</script>
+</body>
+</html>
