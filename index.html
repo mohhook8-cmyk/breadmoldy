@@ -28,6 +28,7 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .diff{font-size:13px;font-weight:700;margin-top:8px}
 .debug{background:#020617;border:1px solid #334155;border-radius:12px;padding:12px;font-size:12px;font-family:monospace;white-space:pre-wrap;word-break:break-all}
+tr.current{background:#1e3a5f} .pill{background:#2563eb;color:#fff;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
 </style>
 </head>
 <body>
@@ -51,20 +52,42 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 
 <div class="card" style="margin-top:16px"><h3 style="margin:0">⚖️ Difference (Prototype − Control)</h3><div class="diff" id="diffText">Waiting for data…</div><div class="muted">Positive = Prototype is warmer / more humid than Control.</div></div>
 
-<div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px">📅 Daily Averages Table — New row every 24 hours</h3><div style="overflow:auto"><table><thead><tr><th>Date</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="dailyBody"></tbody></table></div><p class="muted">At midnight the day's averages for BOTH sensors are locked into this table.</p><div class="row"><button class="ghost" id="exportDaily">⬇ Export Daily CSV</button><button class="ghost" id="exportToday">⬇ Export Today CSV</button></div></div>
+<!-- NEW: 8-HOUR AVERAGES UNTIL 120 HOURS -->
+<div class="card" style="margin-top:16px">
+<h3 style="margin:0 0 6px">⏱️ 8-Hour Averages — Until 120 Hours (15 blocks)</h3>
+<p class="muted" style="margin:0 0 10px">Block 1 starts at your first ThingSpeak reading. Each block = 8 hours. After 120 hours the experiment is complete.</p>
+<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center">
+<div><b id="expProgress">Experiment not started yet</b><div class="muted" id="expStart">Start: --</div></div>
+<div><b id="currentBlock">Current Block: --</b><div class="muted" id="blockCountdown">--</div></div>
+</div>
+<div class="bar"><div class="fill orange" id="expBar" style="width:0%"></div></div>
+<div style="overflow:auto;margin-top:14px"><table><thead><tr><th>Block</th><th>Hours</th><th>Time Range</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="blockBody"></tbody></table></div>
+<div class="row"><button class="ghost" id="exportBlocks">⬇ Export 8-Hour CSV</button><button class="ghost" id="resetExp">🔄 Reset Experiment Start (use first reading again)</button></div>
+<p class="muted">Note: ThingSpeak free API returns max 8000 feeds at once (~33 hours at 15s interval). For a full 120h experiment, keep this page open OR export the 8-hour CSV every day so you don't lose early blocks.</p>
+</div>
+
+<div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px">📅 Daily Averages Table — New row every 24 hours</h3><div style="overflow:auto"><table><thead><tr><th>Date</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="dailyBody"></tbody></table></div><p class="muted">At midnight the day's averages for BOTH sensors are locked into this table.</p><div class="row"><button class="ghost" id="exportDaily">⬇ Export Daily CSV</button><button class="ghost" id="exportToday">⬇ Export Today CSV</button><button class="ghost" id="clearDaily">🗑 Clear Daily Table</button></div></div>
 
 <div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">🔍 Connection Debug</h3><div class="debug" id="debugBox">Waiting for first fetch…</div></div>
 </div>
 <script>
-// ThingSpeak Channel 3600179 - MATCHES YOUR ESP32 CODE
+// ThingSpeak Channel 3600179
 // Field1 = Proto Temp, Field2 = Proto Hum, Field3 = Control Temp, Field4 = Control Hum
 const CHANNEL_ID = 3600179;
 const READ_API_KEY = "95JMH4948EICZJUD";
-const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=60&api_key=${READ_API_KEY}`;
+// 8000 = max ThingSpeak allows in one request, needed to build 8h blocks
+const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=8000&api_key=${READ_API_KEY}`;
 
-let readings = [];
+const BLOCK_HOURS = 8;
+const TOTAL_HOURS = 120;
+const TOTAL_BLOCKS = TOTAL_HOURS / BLOCK_HOURS; // 15
+
+let readings = []; // {pT,pH,cT,cH,time}
+let allFeeds = []; // all feeds ever loaded in this session, for 8h blocks
 let daily = JSON.parse(localStorage.getItem('esp32_daily_v2') || '[]');
 let lastSeenId = 0;
+// Experiment start = first feed time, saved so refresh doesn't reset it
+let expStart = localStorage.getItem('esp32_exp_start') || null;
 
 function saveDaily(){ localStorage.setItem('esp32_daily_v2', JSON.stringify(daily)); renderDaily(); }
 function renderDaily(){
@@ -74,6 +97,64 @@ function renderDaily(){
 }
 function set(id, val){ document.getElementById(id).textContent = val; }
 function debug(msg){ document.getElementById('debugBox').textContent = new Date().toLocaleTimeString() + " — " + msg; console.log(msg); }
+
+// ---- 8-HOUR BLOCKS ----
+function renderBlocks(){
+  const body = document.getElementById('blockBody');
+  if(!expStart || allFeeds.length===0){
+    body.innerHTML = '<tr><td colspan="9">No data yet — first block starts when ESP32 sends its first reading.</td></tr>';
+    set('expProgress','Experiment not started yet'); set('expStart','Start: --');
+    set('currentBlock','Current Block: --'); set('blockCountdown','--');
+    document.getElementById('expBar').style.width='0%';
+    return;
+  }
+  const start = new Date(expStart);
+  const now = new Date();
+  const elapsedH = (now - start) / 3600000;
+  const currentBlock = Math.min(TOTAL_BLOCKS, Math.floor(elapsedH / BLOCK_HOURS) + 1);
+  const pct = Math.min(100, elapsedH / TOTAL_HOURS * 100);
+  set('expProgress', `Elapsed: ${elapsedH.toFixed(1)} / ${TOTAL_HOURS} hours  (${pct.toFixed(0)}%)`);
+  set('expStart', 'Start: ' + start.toLocaleString());
+  set('currentBlock', `Current Block: ${currentBlock} / ${TOTAL_BLOCKS}  (${(currentBlock-1)*BLOCK_HOURS}-${currentBlock*BLOCK_HOURS}h)`);
+  const minsLeft = (currentBlock*BLOCK_HOURS - elapsedH)*60;
+  set('blockCountdown', elapsedH>=TOTAL_HOURS ? '✅ Experiment complete — 120 hours reached!' : `Next block in: ${Math.max(0,minsLeft).toFixed(0)} min`);
+  document.getElementById('expBar').style.width = pct + '%';
+
+  // Group feeds into blocks
+  let rows = '';
+  for(let b=0; b<TOTAL_BLOCKS; b++){
+    const blockStart = new Date(start.getTime() + b*BLOCK_HOURS*3600000);
+    const blockEnd = new Date(blockStart.getTime() + BLOCK_HOURS*3600000);
+    const inBlock = allFeeds.filter(f => f.time >= blockStart && f.time < blockEnd);
+    const isCurrent = (b+1)===currentBlock;
+    const isFuture = b+1 > currentBlock;
+    if(isFuture){
+      rows += `<tr><td>Block ${b+1}</td><td>${b*BLOCK_HOURS}-${(b+1)*BLOCK_HOURS}h</td><td>${blockStart.toLocaleString()} → ${blockEnd.toLocaleString()}</td><td colspan="5" style="color:#94a3b8">— waiting —</td><td>0</td></tr>`;
+    } else if(inBlock.length===0){
+      rows += `<tr class="${isCurrent?'current':''}"><td>Block ${b+1} ${isCurrent?'<span class="pill">NOW</span>':''}</td><td>${b*BLOCK_HOURS}-${(b+1)*BLOCK_HOURS}h</td><td>${blockStart.toLocaleString()} → ${blockEnd.toLocaleString()}</td><td colspan="5">No readings in this block</td><td>0</td></tr>`;
+    } else {
+      const avg = a => (a.reduce((x,y)=>x+y,0)/a.length).toFixed(1);
+      const pT=avg(inBlock.map(f=>f.pT)), pH=avg(inBlock.map(f=>f.pH)), cT=avg(inBlock.map(f=>f.cT)), cH=avg(inBlock.map(f=>f.cH));
+      const dT=(parseFloat(pT)-parseFloat(cT)).toFixed(1);
+      rows += `<tr class="${isCurrent?'current':''}"><td>Block ${b+1} ${isCurrent?'<span class="pill">NOW</span>':''}</td><td>${b*BLOCK_HOURS}-${(b+1)*BLOCK_HOURS}h</td><td>${blockStart.toLocaleString()} → ${blockEnd.toLocaleString()}</td><td>${pT}°C</td><td>${pH}%</td><td>${cT}°C</td><td>${cH}%</td><td>${dT}°C</td><td>${inBlock.length}</td></tr>`;
+    }
+  }
+  body.innerHTML = rows;
+}
+function getBlocksData(){
+  if(!expStart) return [];
+  const start = new Date(expStart); let out=[];
+  for(let b=0; b<TOTAL_BLOCKS; b++){
+    const bs=new Date(start.getTime()+b*BLOCK_HOURS*3600000), be=new Date(bs.getTime()+BLOCK_HOURS*3600000);
+    const inBlock=allFeeds.filter(f=>f.time>=bs&&f.time<be);
+    if(inBlock.length===0){ out.push({block:b+1,hours:`${b*BLOCK_HOURS}-${(b+1)*BLOCK_HOURS}`,start:bs.toISOString(),end:be.toISOString(),pT:'',pH:'',cT:'',cH:'',dT:'',count:0}); continue; }
+    const avg=a=>(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1);
+    const pT=avg(inBlock.map(f=>f.pT)), pH=avg(inBlock.map(f=>f.pH)), cT=avg(inBlock.map(f=>f.cT)), cH=avg(inBlock.map(f=>f.cH));
+    out.push({block:b+1,hours:`${b*BLOCK_HOURS}-${(b+1)*BLOCK_HOURS}`,start:bs.toISOString(),end:be.toISOString(),pT,pH,cT,cH,dT:(parseFloat(pT)-parseFloat(cT)).toFixed(1),count:inBlock.length});
+  }
+  return out;
+}
+
 function addReading(pT, pH, cT, cH, time){
   readings.push({pT,pH,cT,cH,time}); if(readings.length>200) readings.shift();
   const avg = a => (a.reduce((x,y)=>x+y,0)/a.length).toFixed(1);
@@ -121,16 +202,35 @@ async function fetchThingSpeak(){
     debug("ThingSpeak returned " + feeds.length + " feeds. Last feed: " + JSON.stringify(feeds[feeds.length-1] || "NONE - channel is empty"));
     if(!feeds.length){
       st.textContent='● THINGSPEAK EMPTY • ESP32 not sending yet'; st.classList.add('off');
-      return;
+      renderBlocks(); return;
+    }
+    // Set experiment start from FIRST feed ever, only once
+    if(!expStart){
+      expStart = feeds[0].created_at;
+      localStorage.setItem('esp32_exp_start', expStart);
     }
     const fresh=feeds.filter(f=>parseInt(f.entry_id)>lastSeenId);
-    if(fresh.length===0){ debug("No NEW feeds, waiting for ESP32 next 15s update…"); return; }
-    fresh.forEach(f=>{
-      const pT=parseFloat(f.field1), pH=parseFloat(f.field2), cT=parseFloat(f.field3), cH=parseFloat(f.field4);
-      if(!isNaN(pT)&&!isNaN(pH)&&!isNaN(cT)&&!isNaN(cH)) addReading(pT,pH,cT,cH,new Date(f.created_at));
-      else debug("Feed had missing fields: " + JSON.stringify(f));
-    });
-    lastSeenId=Math.max(...feeds.map(f=>parseInt(f.entry_id)));
+    if(fresh.length>0){
+      fresh.forEach(f=>{
+        const pT=parseFloat(f.field1), pH=parseFloat(f.field2), cT=parseFloat(f.field3), cH=parseFloat(f.field4);
+        const time=new Date(f.created_at);
+        if(!isNaN(pT)&&!isNaN(pH)&&!isNaN(cT)&&!isNaN(cH)){
+          addReading(pT,pH,cT,cH,time);
+          allFeeds.push({pT,pH,cT,cH,time});
+        }
+      });
+      lastSeenId=Math.max(...feeds.map(f=>parseInt(f.entry_id)));
+    } else {
+      debug("No NEW feeds, waiting for ESP32 next 15s update…");
+    }
+    // On first load, allFeeds may miss older feeds already counted — fill from current fetch if empty
+    if(allFeeds.length===0){
+      feeds.forEach(f=>{
+        const pT=parseFloat(f.field1), pH=parseFloat(f.field2), cT=parseFloat(f.field3), cH=parseFloat(f.field4);
+        if(!isNaN(pT)&&!isNaN(pH)&&!isNaN(cT)&&!isNaN(cH)) allFeeds.push({pT,pH,cT,cH,time:new Date(f.created_at)});
+      });
+    }
+    renderBlocks();
     st.textContent='● ONLINE • ThingSpeak'; st.classList.remove('off');
   }catch(e){
     debug("FETCH ERROR: " + e.message);
@@ -145,9 +245,24 @@ document.getElementById('exportToday').onclick=()=>{
   const csv='Time,Proto Temp,Proto Hum,Control Temp,Control Hum\n'+readings.map(r=>[r.time.toISOString(),r.pT.toFixed(1),r.pH.toFixed(1),r.cT.toFixed(1),r.cH.toFixed(1)].join(',')).join('\n');
   download(csv,'today-readings.csv');
 };
+document.getElementById('exportBlocks').onclick=()=>{
+  const rows=getBlocksData();
+  const csv='Block,Hours,Start,End,Proto Avg Temp,Proto Avg Hum,Control Avg Temp,Control Avg Hum,Delta Temp,Readings\n'+rows.map(r=>[r.block,r.hours,r.start,r.end,r.pT,r.pH,r.cT,r.cH,r.dT,r.count].join(',')).join('\n');
+  download(csv,'8-hour-averages-120h.csv');
+};
+document.getElementById('clearDaily').onclick=()=>{
+  if(!confirm('Clear the Daily Averages Table? This does NOT delete ThingSpeak data.')) return;
+  daily=[]; saveDaily();
+};
+document.getElementById('resetExp').onclick=()=>{
+  if(!confirm('Reset experiment start to the first reading again?')) return;
+  localStorage.removeItem('esp32_exp_start'); expStart=null; allFeeds=[]; lastSeenId=0; readings=[];
+  fetchThingSpeak();
+};
 function download(txt,name){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'})); a.download=name; a.click(); }
 setInterval(()=>{ const n=new Date(); if(n.getHours()===0&&n.getMinutes()===0&&n.getSeconds()<3){ endOfDay(); readings=[]; } },1000);
-renderDaily();
+setInterval(renderBlocks, 60000); // update countdown every minute
+renderDaily(); renderBlocks();
 fetchThingSpeak();
 setInterval(fetchThingSpeak, 15000);
 </script>
