@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32 Climate Monitor - Prototype vs Control</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0}
+header{padding:20px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+h1{margin:0;font-size:26px} .sub{color:#94a3b8;font-size:14px}
+.badge{background:#14532d;color:#bbf7d0;padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px}
+.badge.off{background:#7f1d1d;color:#fecaca}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px 40px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:20px}
+.section{margin-top:24px;font-size:20px;font-weight:800}
+.section span{color:#94a3b8;font-size:14px;font-weight:400}
+.big{font-size:52px;font-weight:800;line-height:1} .unit{font-size:22px;color:#94a3b8}
+.muted{color:#94a3b8;font-size:13px}
+button{background:#2563eb;color:#fff;border:0;padding:10px 16px;border-radius:10px;cursor:pointer;font-weight:600}
+button.ghost{background:transparent;border:1px solid #475569;color:#e2e8f0}
+canvas{width:100%;height:200px;background:#0f172a;border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;border-bottom:1px solid #334155;text-align:left} th{color:#94a3b8}
+.bar{height:10px;background:#0f172a;border-radius:999px;overflow:hidden;margin-top:10px} .fill{height:100%;background:linear-gradient(90deg,#38bdf8,#22c55e)}
+.fill.orange{background:linear-gradient(90deg,#f97316,#facc15)}
+.kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.kpi div{background:#0f172a;border-radius:12px;padding:12px} .kpi b{font-size:18px;display:block}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.diff{font-size:13px;font-weight:700;margin-top:8px}
+</style>
+</head>
+<body>
+<header><div><h1>🌡️ ESP32 Climate Monitor</h1><div class="sub">Prototype vs Control Package • ThingSpeak Channel 3579832</div></div>
+<div><span class="badge" id="status">● CONNECTING…</span><div class="sub" id="lastUpdate" style="text-align:right;margin-top:6px">Last update: --</div></div></header>
+<div class="wrap">
+
+<div class="section">🧪 Prototype <span>— DHT22 on GPIO 14 • ThingSpeak Field 1 & 2</span></div>
+<div class="grid">
+<div class="card"><div class="muted">PROTOTYPE TEMPERATURE</div><div class="big"><span id="pTemp">--</span><span class="unit"> °C</span></div><div class="bar"><div class="fill orange" id="pTempBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="pTMin">--</b></div><div>Max<b id="pTMax">--</b></div><div>Today Avg<b id="pTAvg">--</b></div></div></div>
+<div class="card"><div class="muted">PROTOTYPE HUMIDITY</div><div class="big"><span id="pHum">--</span><span class="unit"> %</span></div><div class="bar"><div class="fill" id="pHumBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="pHMin">--</b></div><div>Max<b id="pHMax">--</b></div><div>Today Avg<b id="pHAvg">--</b></div></div></div>
+</div>
+<div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">Prototype Chart</h3><canvas id="chartProto" width="1000" height="200"></canvas><div class="muted">Temp = orange, Humidity = blue</div></div>
+
+<div class="section">📦 Control Package <span>— DHT22 on GPIO 27 • ThingSpeak Field 3 & 4</span></div>
+<div class="grid">
+<div class="card"><div class="muted">CONTROL TEMPERATURE</div><div class="big"><span id="cTemp">--</span><span class="unit"> °C</span></div><div class="bar"><div class="fill orange" id="cTempBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="cTMin">--</b></div><div>Max<b id="cTMax">--</b></div><div>Today Avg<b id="cTAvg">--</b></div></div></div>
+<div class="card"><div class="muted">CONTROL HUMIDITY</div><div class="big"><span id="cHum">--</span><span class="unit"> %</span></div><div class="bar"><div class="fill" id="cHumBar" style="width:50%"></div></div><div class="kpi"><div>Min<b id="cHMin">--</b></div><div>Max<b id="cHMax">--</b></div><div>Today Avg<b id="cHAvg">--</b></div></div></div>
+</div>
+<div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">Control Chart</h3><canvas id="chartCtrl" width="1000" height="200"></canvas><div class="muted">Temp = orange, Humidity = blue</div></div>
+
+<div class="card" style="margin-top:16px"><h3 style="margin:0">⚖️ Difference (Prototype − Control)</h3><div class="diff" id="diffText">Waiting for data…</div><div class="muted">Positive = Prototype is warmer / more humid than Control.</div></div>
+
+<div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px">📅 Daily Averages Table — New row every 24 hours</h3><div style="overflow:auto"><table><thead><tr><th>Date</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="dailyBody"></tbody></table></div><p class="muted">At midnight the day's averages for BOTH sensors are locked into this table.</p><div class="row"><button class="ghost" id="exportDaily">⬇ Export Daily CSV</button><button class="ghost" id="exportToday">⬇ Export Today CSV</button></div></div>
+</div>
+<script>
+// ThingSpeak Channel 3579832
+// Field1 = Proto Temp, Field2 = Proto Hum, Field3 = Control Temp, Field4 = Control Hum
+const CHANNEL_ID = 3579832;
+const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=60`;
+// If channel is private, add: &api_key=YOUR_READ_API_KEY
+
+let readings = [];
+let daily = JSON.parse(localStorage.getItem('esp32_daily_v2') || '[]');
+let lastSeenId = 0;
+
+function saveDaily(){ localStorage.setItem('esp32_daily_v2', JSON.stringify(daily)); renderDaily(); }
+function renderDaily(){
+  document.getElementById('dailyBody').innerHTML = daily.slice().reverse().map(r =>
+    `<tr><td>${r.date}</td><td>${r.pTAvg}°C</td><td>${r.pHAvg}%</td><td>${r.cTAvg}°C</td><td>${r.cHAvg}%</td><td>${r.dT}°C</td><td>${r.count}</td></tr>`
+  ).join('') || '<tr><td colspan="7">No days yet — first row appears after 24h / at midnight.</td></tr>';
+}
+function set(id, val){ document.getElementById(id).textContent = val; }
+function addReading(pT, pH, cT, cH, time){
+  readings.push({pT,pH,cT,cH,time}); if(readings.length>200) readings.shift();
+  const avg = a => (a.reduce((x,y)=>x+y,0)/a.length).toFixed(1);
+  const min = a => Math.min(...a).toFixed(1), max = a => Math.max(...a).toFixed(1);
+  const pTs=readings.map(r=>r.pT), pHs=readings.map(r=>r.pH), cTs=readings.map(r=>r.cT), cHs=readings.map(r=>r.cH);
+  set('pTemp', pT.toFixed(1)); set('pHum', pH.toFixed(1));
+  set('cTemp', cT.toFixed(1)); set('cHum', cH.toFixed(1));
+  set('pTMin', min(pTs)+'°C'); set('pTMax', max(pTs)+'°C'); set('pTAvg', avg(pTs)+'°C');
+  set('pHMin', min(pHs)+'%'); set('pHMax', max(pHs)+'%'); set('pHAvg', avg(pHs)+'%');
+  set('cTMin', min(cTs)+'°C'); set('cTMax', max(cTs)+'°C'); set('cTAvg', avg(cTs)+'°C');
+  set('cHMin', min(cHs)+'%'); set('cHMax', max(cHs)+'%'); set('cHAvg', avg(cHs)+'%');
+  document.getElementById('pTempBar').style.width = Math.min(100,Math.max(0,(pT-10)/40*100))+'%';
+  document.getElementById('pHumBar').style.width = pH+'%';
+  document.getElementById('cTempBar').style.width = Math.min(100,Math.max(0,(cT-10)/40*100))+'%';
+  document.getElementById('cHumBar').style.width = cH+'%';
+  set('diffText', `Temp: ${(pT-cT).toFixed(1)}°C  •  Humidity: ${(pH-cH).toFixed(1)}%`);
+  document.getElementById('lastUpdate').textContent = 'Last update: ' + time.toLocaleString();
+  drawChart('chartProto', readings.map(r=>r.pT), readings.map(r=>r.pH));
+  drawChart('chartCtrl', readings.map(r=>r.cT), readings.map(r=>r.cH));
+}
+function drawChart(id, temps, hums){
+  const c=document.getElementById(id), ctx=c.getContext('2d'), W=c.width, H=c.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#334155'; ctx.beginPath(); ctx.moveTo(40,10); ctx.lineTo(40,H-20); ctx.lineTo(W-10,H-20); ctx.stroke();
+  const plot=(arr,min,max,color)=>{ if(arr.length<2) return; ctx.strokeStyle=color; ctx.lineWidth=2; ctx
