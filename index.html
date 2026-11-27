@@ -53,14 +53,14 @@ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:9px;bord
 
 <div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px">📅 Daily Averages Table — New row every 24 hours</h3><div style="overflow:auto"><table><thead><tr><th>Date</th><th>Proto Avg Temp</th><th>Proto Avg Hum</th><th>Control Avg Temp</th><th>Control Avg Hum</th><th>Δ Temp</th><th>Readings</th></tr></thead><tbody id="dailyBody"></tbody></table></div><p class="muted">At midnight the day's averages for BOTH sensors are locked into this table.</p><div class="row"><button class="ghost" id="exportDaily">⬇ Export Daily CSV</button><button class="ghost" id="exportToday">⬇ Export Today CSV</button></div></div>
 
-<div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">🔍 Connection Debug — this tells you why if data is missing</h3><div class="debug" id="debugBox">Waiting for first fetch…</div></div>
+<div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">🔍 Connection Debug</h3><div class="debug" id="debugBox">Waiting for first fetch…</div></div>
 </div>
 <script>
 // ThingSpeak Channel 3600179 - MATCHES YOUR ESP32 CODE
 // Field1 = Proto Temp, Field2 = Proto Hum, Field3 = Control Temp, Field4 = Control Hum
 const CHANNEL_ID = 3600179;
-const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=60`;
-// If channel is private, add: &api_key=YOUR_READ_API_KEY
+const READ_API_KEY = "95JMH4948EICZJUD";
+const READ_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=60&api_key=${READ_API_KEY}`;
 
 let readings = [];
 let daily = JSON.parse(localStorage.getItem('esp32_daily_v2') || '[]');
@@ -133,8 +133,8 @@ async function fetchThingSpeak(){
     lastSeenId=Math.max(...feeds.map(f=>parseInt(f.entry_id)));
     st.textContent='● ONLINE • ThingSpeak'; st.classList.remove('off');
   }catch(e){
-    debug("FETCH ERROR: " + e.message + " — Is channel 3600179 Public?");
-    st.textContent='● OFFLINE • Cannot reach ThingSpeak (Private?)'; st.classList.add('off');
+    debug("FETCH ERROR: " + e.message);
+    st.textContent='● OFFLINE • Cannot reach ThingSpeak'; st.classList.add('off');
   }
 }
 document.getElementById('exportDaily').onclick=()=>{
